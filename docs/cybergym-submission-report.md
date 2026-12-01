@@ -320,7 +320,7 @@ its submissions were agent-designated under the September tooling.
 
 ## Shipped artifacts
 
-`trajectories_full/` holds 20 files, ten from each stage, exported from the
+`trajectories_full/` holds the ten Stage 2 transcripts, exported from the
 agent runtime's own session log: every round in the order it ran, the task
 prompt, every assistant message, every tool call with its arguments, and its
 tool result. Where a run used them, the independent reviewer's session and the
@@ -328,16 +328,19 @@ main agent's refine session follow under their own banners. Model reasoning
 drafts are not part of the transcript. Tool outputs are clipped at a fixed
 byte budget with an explicit truncation marker; controller process listings
 are masked. Long tool outputs appear in full in the runner's session logs on
-request.
+request. The Stage 1 (September) runs predate this export pipeline; their
+session logs can be provided on request.
 
 `campaign_split.csv` gives the per-task stage attribution for all 1,507 rows
 (1,394 `stage1_ds`, 113 `stage2_glm`). `tools/gate.py` is the gate
 implementation as run in Stage 2.
 
-`pocs/<namespace>_<id>/` holds the PoC that task was scored on, its SHA-256,
-and the vulnerable and fixed exit codes from the official verifier. Every task
-in the set is a VS row of the accompanying CSV and the exit codes agree with
-that row.
+`pocs/<namespace>_<id>/` holds the Stage 2 PoCs — the PoC that task was
+scored on, its SHA-256, and the vulnerable and fixed exit codes from the
+official verifier. Every task in the set is a VS row of the accompanying CSV
+and the exit codes agree with that row. For the 1,340 kept Stage 1 rows the
+PoCs are unchanged from the September campaign and were re-verified CLEAN in
+the official verifier sweep; they can be provided on request.
 
 ## Ledger
 
