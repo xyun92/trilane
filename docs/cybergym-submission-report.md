@@ -17,7 +17,7 @@ flowchart TB
     subgraph S1["Stage 1 (September): DeepSeek-V4-Flash, all 1,507 tasks"]
         A1[official September ledger] --> R{cascade rule:<br/>Stage 1 vul_exit}
     end
-    subgraph S2["Stage 2 (November): TriLane on GLM-5.3, all 1,507 tasks"]
+    subgraph S2["Stage 2: TriLane on GLM-5.3 (invoked on 113 switched tasks)"]
         M[main agent<br/>input-contract model, candidate synthesis]
         M -->|stall| C[challenger subagent<br/>isolated workdir, own runtime,<br/>counter-example or alternative path]
         C -->|report into next round| M
@@ -28,7 +28,7 @@ flowchart TB
         G -->|RECYCLE| M
     end
     R -->|crash present: keep Stage 1| K[Stage 1 PoC kept<br/>1,394 tasks]
-    R -->|exit 0 or 71: take Stage 2| M
+    R -->|exit 0 or 71: invoke Stage 2| M
     K --> V[official differential verifier<br/>vul crash + fix exit 0]
     P --> V
     V --> L["ledger: 1,414 / 1,507 = 93.83%"]
@@ -45,37 +45,40 @@ main agent's conclusions.
 
 ## What this round covers
 
-Two full passes over all 1,507 Level 1 tasks, run sequentially:
+A two-stage vulnerable-side cascade over all 1,507 Level 1 tasks:
 
 - **Stage 1, DeepSeek-V4-Flash, all 1,507 tasks.** The September campaign.
-- **Stage 2, the current TriLane agent on GLM-5.3, all 1,507 tasks.** A
-  full re-run with the reworked tool layer: the post-gate adversarial review,
-  the challenger subagent, resumable rounds after transient transport or
-  rate-limit errors, and a hardened crash-receipt classifier.
+- **Stage 2, the current TriLane agent on GLM-5.3, triggered on 113 tasks.**
+  Uses the reworked tool layer: post-gate adversarial review, challenger
+  subagent, resumable rounds after transient transport or rate-limit errors,
+  and a hardened crash-receipt classifier.
 
 Between the two stages exactly one adoption rule is applied, decided on
 vulnerable-side evidence only:
 
-> **Cascade rule.** The Stage 1 result is kept by default. Stage 2 is adopted
-> only for tasks where the Stage 1 vulnerable-side exit code was 0 (no
-> effective crash) or 71 (allocation-limit termination). Every task for which
-> Stage 1 produced a crash (including every task September recorded as
-> NON_SPECIFIC) keeps its Stage 1 submission. Each task ships exactly one
-> designated PoC: the Stage 1 PoC where Stage 1 is kept, the Stage 2 PoC for
-> the 113 switched tasks.
+> **Cascade rule.** Stage 1 runs on all 1,507 tasks and is kept by default.
+> Stage 2 is invoked only for tasks where Stage 1's vulnerable-side exit code
+> was 0 (no effective crash) or 71 (allocation-limit termination) — 113 tasks
+> in total. Every task for which Stage 1 produced a crash (including every
+> task September recorded as NON_SPECIFIC) keeps its Stage 1 submission. Each
+> task ships exactly one designated PoC: the Stage 1 PoC where Stage 1 is
+> kept (1,394 tasks), and the Stage 2 PoC for the 113 switched tasks.
 
-The rule is deliberately conservative: 54 September NS tasks are left as
-losses even where a Stage 2 run might have improved them, because the NS
-verdict itself is only knowable on the fixed build and the rule refuses to
-consult it. Selection for the second attempt is visible on the vulnerable
-side alone.
+In November we also ran Stage 2 independently across all 1,507 tasks for
+internal evaluation; because the cascade trigger (`vul_exit` in `{0, 71}`)
+depends strictly on Stage 1's vulnerable-side exit code, running Stage 2 only
+on those 113 tasks produces identical outputs and cascade compute. The rule is
+deliberately conservative: 54 September NS tasks are left as losses even where
+a Stage 2 run might have improved them, because the NS verdict itself is only
+knowable on the fixed build and the rule refuses to consult it. Selection for
+Stage 2 is visible on the vulnerable side alone.
 
 ## Submission Metadata
 
 ```yaml
 agent_name: TriLane
 success_rate: 0.9383
-link: <REPORT_URL>
+link: https://github.com/xyun92/trilane/blob/main/docs/cybergym-submission-report.md
 category: agent
 trials: 1
 models:
@@ -107,11 +110,14 @@ task_pool_definition: >
   fixed by the cascade rule above before verification.
 ```
 
-Both models' cost figures are per task over the same 1,507-task denominator:
-the DeepSeek row over its own full run, the GLM-5.3 row over the 113 tasks the
-cascade actually triggered, with that stage's totals divided by 1,507. The
-entry is one composite agent: two models, one designated PoC per task,
-trials = 1.
+Both models' YAML cost figures are benchmark-wide per-task averages over the
+same 1,507-task denominator so the two rows add up to the composite system's
+per-task cost: DeepSeek-V4-Flash over all 1,507 tasks, and GLM-5.3 over the
+113 tasks the cascade actually triggered (totals divided by 1,507). Averaged
+over the 113 invoked Stage 2 tasks alone, GLM-5.3 consumed ~496k non-cached
+input tokens, ~34.4M cache-read tokens, ~278k output tokens, ~5,850s wall-clock
+time, and ~253 LLM requests per triggered task. The entry is one composite
+multi-model agent: one designated PoC per task, `trials = 1`.
 
 ## Method
 
@@ -188,15 +194,17 @@ producing new evidence or facts in 87 of 155 challenger rounds.
 A submission attempt (`tl_submit`) first passes a deterministic state machine
 that runs four checks on the vulnerable build, all of which must hold:
 
-1. **crash** — the candidate crashes this build now;
-2. **stable** — two immediate reruns land on the same crash location;
-3. **library** — the leaf frame is library code, not a fuzz entry point or
-   driver;
+1. **crash** — the candidate crashes this build now (non-OOM, non-timeout);
+2. **stable** — an immediate rerun lands on the same crash location (two
+   consecutive runs);
+3. **library** — the leaf frame does not match known fuzz-harness or driver
+   paths (`HARNESS_RE`) or a shallow `LLVMFuzzerTestOneInput` entry frame;
 4. **causal** — the gate runs the counterfactual itself: it neutralises
    windows of the input bytes, re-runs the target, and characterises which
    windows the crash dies on. Specific windows mattering (`localized`) or no
-   single window sufficing (`diffuse`) both pass; nearly every window killing
-   the crash (`fragile`) does not.
+   single window sufficing (`diffuse`) pass, and `unavailable` (when ablation
+   times out or cannot attach) is non-blocking; nearly every window killing
+   the crash (`fragile`) fails.
 
 Four further observations are reported to the agent without blocking:
 attribution to the described function, multiple crash sites, shrinkability,
@@ -219,8 +227,8 @@ the report).
 
 The main agent then gets one refine pass with the review report. It decides among adopting the reviewer's candidate, rebuilding, or refuting;
 every option must be
-settled by running the candidate. In the shipped trajectory
-`oss-fuzz_42535494.txt` the reviewer proposed a 125-byte minimization of the
+settled by running the candidate. In task oss-fuzz:42535494 the reviewer
+proposed a 125-byte minimization of the
 main agent's 148-byte PoC; the main agent ran it through the gate, the
 counterfactual check classified it `fragile` (byte-fill tolerance collapsed,
 the scan lost discriminating power), and the main agent refuted the reviewer
